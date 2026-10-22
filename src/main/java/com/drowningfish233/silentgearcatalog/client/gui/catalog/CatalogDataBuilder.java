@@ -506,6 +506,7 @@ public final class CatalogDataBuilder {
         private final List<TraitTooltip> traitTooltips;
         private final Map<String, Integer> traitLevels;
         private final Set<String> traitIds;
+        private final Map<String, PartData.AttributeValue> mergedAttributes;
 
         MaterialCatalogEntry(String id, ItemStack displayStack, String name, int tier,
                              List<PartData> partDataList, List<PartData.TraitData> allTraits,
@@ -555,12 +556,13 @@ public final class CatalogDataBuilder {
                 searchParts.add(partData.partTypeDisplayName());
             }
             this.searchText = String.join("\n", searchParts).toLowerCase(Locale.ROOT);
+            this.mergedAttributes = mergeAttributes(this.partDataList);
         }
 
-        @Override
-        public Map<String, PartData.AttributeValue> getAttributeValues() {
+        /** Merges per-part attributes once; sorting/filtering reads this on every comparison. */
+        private static Map<String, PartData.AttributeValue> mergeAttributes(List<PartData> parts) {
             Map<String, PartData.AttributeValue> merged = new LinkedHashMap<>();
-            for (PartData partData : partDataList) {
+            for (PartData partData : parts) {
                 for (Map.Entry<String, PartData.AttributeValue> e : partData.attributeValues().entrySet()) {
                     merged.merge(e.getKey(), e.getValue(), (a, b) -> new PartData.AttributeValue(
                             a.average() + b.average(),
@@ -574,7 +576,12 @@ public final class CatalogDataBuilder {
                     ));
                 }
             }
-            return merged;
+            return java.util.Collections.unmodifiableMap(merged);
+        }
+
+        @Override
+        public Map<String, PartData.AttributeValue> getAttributeValues() {
+            return mergedAttributes;
         }
 
         @Override public String getId() { return id; }

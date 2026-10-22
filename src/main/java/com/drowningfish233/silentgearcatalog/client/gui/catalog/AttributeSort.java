@@ -115,12 +115,13 @@ public record AttributeSort(
         }
 
         Comparator<CatalogEntry> comparator = Comparator
-                .comparingDouble((CatalogEntry entry) -> getSortValue(entry, activePartFilters, mode))
+                .comparingDouble((CatalogEntry entry) -> sortValue(entry, activePartFilters, mode))
                 .thenComparing(entry -> entry.getName().toLowerCase());
         return descending ? comparator.reversed() : comparator;
     }
 
-    private double getSortValue(CatalogEntry entry, Set<String> activePartFilters, SortMode mode) {
+    /** Public so the screen can precompute every entry's value once instead of per comparison. */
+    public double sortValue(CatalogEntry entry, Set<String> activePartFilters, SortMode mode) {
         double best = Double.NEGATIVE_INFINITY;
 
         if (activePartFilters != null && !activePartFilters.isEmpty()) {

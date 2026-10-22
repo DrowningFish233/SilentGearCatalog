@@ -420,12 +420,15 @@ public class CatalogScreen extends Screen {
         List<CatalogEntry> filtered = new ArrayList<>(source);
 
         if (this.page == Page.MATERIALS && !this.activeFilters.isEmpty()) {
+            Map<String, AttributeFilter> filtersById = new HashMap<>();
+            for (AttributeFilter filter : this.availableFilters) {
+                filtersById.put(filter.id(), filter);
+            }
             filtered.removeIf(entry -> {
                 for (String filterId : this.activeFilters) {
-                    for (AttributeFilter filter : this.availableFilters) {
-                        if (filter.id().equals(filterId) && !filter.test(entry, this.activePartFilters)) {
-                            return true;
-                        }
+                    AttributeFilter filter = filtersById.get(filterId);
+                    if (filter != null && !filter.test(entry, this.activePartFilters)) {
+                        return true;
                     }
                 }
                 return false;
@@ -452,10 +455,18 @@ public class CatalogScreen extends Screen {
         }
 
         AttributeSort sort = this.availableSorts.get(this.currentSortKey);
-        if (sort != null) {
-            filtered.sort(sort.getComparator(this.sortDescending, this.activePartFilters, this.sortMode));
+        if (sort != null && sort.attributeKey() != null) {
+            // Precompute once per entry instead of re-walking every part for each comparison.
+            Map<CatalogEntry, Double> sortValues = new IdentityHashMap<>();
+            for (CatalogEntry entry : filtered) {
+                sortValues.put(entry, sort.sortValue(entry, this.activePartFilters, this.sortMode));
+            }
+            Comparator<CatalogEntry> comparator = Comparator
+                    .comparingDouble((CatalogEntry entry) -> sortValues.getOrDefault(entry, Double.NEGATIVE_INFINITY))
+                    .thenComparing(entry -> entry.getName().toLowerCase(java.util.Locale.ROOT));
+            filtered.sort(this.sortDescending ? comparator.reversed() : comparator);
         } else {
-            filtered.sort(Comparator.comparing(CatalogEntry::getName));
+            filtered.sort(Comparator.comparing(CatalogEntry::getName, String.CASE_INSENSITIVE_ORDER));
         }
 
         this.visibleEntries = List.copyOf(filtered);
