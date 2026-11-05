@@ -4,6 +4,7 @@ import net.minecraft.network.chat.Component;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -18,6 +19,10 @@ public record AttributeFilter(
     public static final String FILTER_HAS_FLAT = "_has_flat";
     public static final String FILTER_HAS_MULTIPLIER = "_has_multiplier";
     public static final String FILTER_HAS_BOTH = "_has_both";
+
+    public static final String FILTER_TRAIT_HAS_MATERIALS = "_trait_has_materials";
+    public static final String FILTER_TRAIT_STACKABLE = "_trait_stackable";
+    public static final String FILTER_TRAIT_CATEGORY_PREFIX = "_trait_category:";
 
     public static final Map<String, String> TRANSLATION_KEYS = new LinkedHashMap<>();
 
@@ -57,6 +62,8 @@ public record AttributeFilter(
         TRANSLATION_KEYS.put(FILTER_HAS_FLAT, "filter.silentgearcatalog.has_flat");
         TRANSLATION_KEYS.put(FILTER_HAS_MULTIPLIER, "filter.silentgearcatalog.has_multiplier");
         TRANSLATION_KEYS.put(FILTER_HAS_BOTH, "filter.silentgearcatalog.has_both");
+        TRANSLATION_KEYS.put(FILTER_TRAIT_HAS_MATERIALS, "filter.silentgearcatalog.trait_has_materials");
+        TRANSLATION_KEYS.put(FILTER_TRAIT_STACKABLE, "filter.silentgearcatalog.trait_stackable");
     }
 
     public static AttributeFilter create(String id, String attributeKey) {
@@ -78,6 +85,26 @@ public record AttributeFilter(
     public static List<AttributeFilter> buildFromEntries(List<CatalogEntry> entries) {
         Map<String, AttributeFilter> filters = new LinkedHashMap<>();
 
+        if (entries.stream().anyMatch(e -> e instanceof CatalogApi.TraitView)) {
+            filters.put(FILTER_TRAIT_HAS_MATERIALS, createSpecial(FILTER_TRAIT_HAS_MATERIALS));
+            filters.put(FILTER_TRAIT_STACKABLE, createSpecial(FILTER_TRAIT_STACKABLE));
+
+            LinkedHashSet<String> categories = new LinkedHashSet<>();
+            for (CatalogEntry entry : entries) {
+                if (!(entry instanceof CatalogApi.TraitView traitView)) continue;
+                for (CatalogEntry source : traitView.getSourceMaterials()) {
+                    if (source instanceof CatalogApi.MaterialView materialView) {
+                        categories.addAll(materialView.getCategories());
+                    }
+                }
+            }
+            for (String category : categories) {
+                String id = FILTER_TRAIT_CATEGORY_PREFIX + category;
+                filters.put(id, new AttributeFilter(id, category, category, null));
+            }
+            return new ArrayList<>(filters.values());
+        }
+
         filters.put(FILTER_HAS_TRAITS, createSpecial(FILTER_HAS_TRAITS));
         filters.put(FILTER_HAS_FLAT, createSpecial(FILTER_HAS_FLAT));
         filters.put(FILTER_HAS_MULTIPLIER, createSpecial(FILTER_HAS_MULTIPLIER));
@@ -95,6 +122,18 @@ public record AttributeFilter(
     }
 
     public boolean test(CatalogEntry entry, Set<String> activePartFilters) {
+        if (FILTER_TRAIT_HAS_MATERIALS.equals(id)) {
+            return entry instanceof CatalogApi.TraitView traitView && !traitView.getSourceMaterials().isEmpty();
+        }
+
+        if (FILTER_TRAIT_STACKABLE.equals(id)) {
+            return entry instanceof CatalogApi.TraitView traitView && traitView.getMaxLevel() >= 2;
+        }
+
+        if (id.startsWith(FILTER_TRAIT_CATEGORY_PREFIX)) {
+            return traitHasCategory(entry, attributeKey);
+        }
+
         if (FILTER_HAS_TRAITS.equals(id)) {
             return !entry.getTraitNames().isEmpty();
         }
@@ -123,6 +162,19 @@ public record AttributeFilter(
         return false;
     }
 
+    private static boolean traitHasCategory(CatalogEntry entry, String category) {
+        if (category == null || !(entry instanceof CatalogApi.TraitView traitView)) {
+            return false;
+        }
+        for (CatalogEntry source : traitView.getSourceMaterials()) {
+            if (source instanceof CatalogApi.MaterialView materialView
+                    && materialView.getCategories().contains(category)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private boolean testTypeFilter(CatalogEntry entry, Set<String> activePartFilters) {
         for (PartData partData : entry.getPartData()) {
             if (activePartFilters != null && !activePartFilters.isEmpty()
@@ -141,6 +193,8 @@ public record AttributeFilter(
     }
 
     public Component getDisplayComponent() {
-        return Component.translatable(this.translationKey);
+        return this.translationKey == null
+                ? Component.literal(this.displayName)
+                : Component.translatable(this.translationKey);
     }
 }

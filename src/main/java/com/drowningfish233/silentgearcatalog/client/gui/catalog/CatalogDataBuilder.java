@@ -1,6 +1,7 @@
 package com.drowningfish233.silentgearcatalog.client.gui.catalog;
 
 import com.drowningfish233.silentgearcatalog.Utils.SilentGearUtils;
+import net.minecraft.Util;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
@@ -22,8 +23,15 @@ import net.silentchaos512.gear.setup.gear.GearProperties;
 import net.silentchaos512.gear.setup.gear.GearTypes;
 import net.silentchaos512.gear.setup.gear.PartTypes;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -31,8 +39,19 @@ public final class CatalogDataBuilder {
     private static final PartType DEFAULT_PART = PartTypes.MAIN.get();
     private static final GearType DEFAULT_GEAR = GearTypes.ALL.get();
 
-    private static CatalogSnapshot cachedSnapshot = null;
-    private static boolean isBuilding = false;
+    private static final Object BUILD_LOCK = new Object();
+    private static final long RETRY_DELAY_MS = 5_000L;
+    private static final ReentrantLock SILENT_GEAR_LOCK = new ReentrantLock();
+
+    private static final ExecutorService BUILD_EXECUTOR = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "SilentGearCatalog-CatalogBuilder");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    private static volatile CatalogSnapshot cachedSnapshot = null;
+    private static CompletableFuture<CatalogSnapshot> pendingBuild = null;
+    private static long nextRetryAt = 0L;
 
     private static List<GearType> ALL_GEAR_TYPES = null;
     private static List<PartType> ALL_PART_TYPES = null;
@@ -41,55 +60,92 @@ public final class CatalogDataBuilder {
     private CatalogDataBuilder() {}
 
     public static CatalogSnapshot build() {
-        if (cachedSnapshot != null) {
-            return cachedSnapshot;
+        CatalogSnapshot ready = cachedSnapshot;
+        if (ready != null) {
+            return ready;
         }
 
-        if (isBuilding) {
+        CompletableFuture<CatalogSnapshot> future;
+        synchronized (BUILD_LOCK) {
+            ready = cachedSnapshot;
+            if (ready != null) {
+                return ready;
+            }
+            if (pendingBuild == null) {
+                if (Util.getMillis() < nextRetryAt) {
+                    return CatalogSnapshot.loading();
+                }
+                pendingBuild = CompletableFuture.supplyAsync(CatalogDataBuilder::buildNow, BUILD_EXECUTOR);
+            }
+            future = pendingBuild;
+        }
+
+        if (!future.isDone()) {
             return CatalogSnapshot.loading();
         }
 
-        synchronized (CatalogDataBuilder.class) {
-            if (cachedSnapshot != null) {
-                return cachedSnapshot;
-            }
-            if (isBuilding) {
-                return CatalogSnapshot.loading();
-            }
-            isBuilding = true;
-            try {
-                initCaches();
-
-                List<CatalogEntry> materials = buildMaterials();
-                List<CatalogEntry> traits = buildTraits();
-
-                Map<String, List<CatalogEntry>> materialSources = new HashMap<>();
-                for (CatalogEntry entry : materials) {
-                    for (String traitId : entry.getTraitIds()) {
-                        materialSources.computeIfAbsent(traitId, k -> new ArrayList<>()).add(entry);
+        try {
+            CatalogSnapshot built = future.join();
+            synchronized (BUILD_LOCK) {
+                if (pendingBuild == future) {
+                    pendingBuild = null;
+                    if (built != null) {
+                        cachedSnapshot = built;
+                    } else {
+                        nextRetryAt = Util.getMillis() + RETRY_DELAY_MS;
                     }
                 }
-
-                for (CatalogEntry entry : traits) {
-                    if (entry instanceof TraitCatalogEntry traitEntry) {
-                        traitEntry.sourceMaterials = List.copyOf(
-                                materialSources.getOrDefault(entry.getId(), List.of())
-                        );
-                    }
-                }
-
-                cachedSnapshot = new CatalogSnapshot(true, materials, traits);
-                return cachedSnapshot;
-            } catch (Exception e) {
-                return CatalogSnapshot.loading();
-            } finally {
-                isBuilding = false;
             }
+            return built != null ? built : CatalogSnapshot.loading();
+        } catch (CompletionException | CancellationException e) {
+            synchronized (BUILD_LOCK) {
+                if (pendingBuild == future) {
+                    pendingBuild = null;
+                    nextRetryAt = Util.getMillis() + RETRY_DELAY_MS;
+                }
+            }
+            return CatalogSnapshot.loading();
         }
     }
 
     public static void invalidateCache() {
-        cachedSnapshot = null;
+        synchronized (BUILD_LOCK) {
+            cachedSnapshot = null;
+            pendingBuild = null;
+            nextRetryAt = 0L;
+        }
+    }
+
+    @Nullable
+    private static CatalogSnapshot buildNow() {
+        SILENT_GEAR_LOCK.lock();
+        try {
+            initCaches();
+
+            List<CatalogEntry> materials = buildMaterials();
+            List<CatalogEntry> traits = buildTraits();
+
+            Map<String, List<CatalogEntry>> materialSources = new HashMap<>();
+            for (CatalogEntry entry : materials) {
+                for (String traitId : entry.getTraitIds()) {
+                    materialSources.computeIfAbsent(traitId, k -> new ArrayList<>()).add(entry);
+                }
+            }
+
+            for (CatalogEntry entry : traits) {
+                if (entry instanceof TraitCatalogEntry traitEntry) {
+                    traitEntry.sourceMaterials = List.copyOf(
+                            materialSources.getOrDefault(entry.getId(), List.of())
+                    );
+                }
+            }
+
+            return new CatalogSnapshot(true, materials, traits);
+        } catch (Exception e) {
+            return null;
+        } finally {
+            SILENT_GEAR_LOCK.unlock();
+        }
     }
 
     private static void initCaches() {
@@ -559,7 +615,6 @@ public final class CatalogDataBuilder {
             this.mergedAttributes = mergeAttributes(this.partDataList);
         }
 
-        /** Merges per-part attributes once; sorting/filtering reads this on every comparison. */
         private static Map<String, PartData.AttributeValue> mergeAttributes(List<PartData> parts) {
             Map<String, PartData.AttributeValue> merged = new LinkedHashMap<>();
             for (PartData partData : parts) {
@@ -576,7 +631,7 @@ public final class CatalogDataBuilder {
                     ));
                 }
             }
-            return java.util.Collections.unmodifiableMap(merged);
+            return Collections.unmodifiableMap(merged);
         }
 
         @Override

@@ -48,15 +48,25 @@ public record PartTypeFilter(
 
         for (CatalogEntry entry : entries) {
             if (entry instanceof CatalogApi.MaterialView materialView) {
-                for (String partType : materialView.getSupportedPartTypes()) {
-                    if (!filters.containsKey(partType) && TRANSLATION_KEYS.containsKey(partType)) {
-                        filters.put(partType, create(partType));
+                collect(materialView, filters);
+            } else if (entry instanceof CatalogApi.TraitView traitView) {
+                for (CatalogEntry source : traitView.getSourceMaterials()) {
+                    if (source instanceof CatalogApi.MaterialView materialView) {
+                        collect(materialView, filters);
                     }
                 }
             }
         }
 
         return new ArrayList<>(filters.values());
+    }
+
+    private static void collect(CatalogApi.MaterialView materialView, Map<String, PartTypeFilter> filters) {
+        for (String partType : materialView.getSupportedPartTypes()) {
+            if (!filters.containsKey(partType) && TRANSLATION_KEYS.containsKey(partType)) {
+                filters.put(partType, create(partType));
+            }
+        }
     }
 
     public Component getDisplayComponent() {

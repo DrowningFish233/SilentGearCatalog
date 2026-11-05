@@ -1,7 +1,10 @@
 package com.drowningfish233.silentgearcatalog.client.gui.screen;
 
 import com.drowningfish233.silentgearcatalog.Utils.SearchUtils;
+import com.drowningfish233.silentgearcatalog.client.gui.RecipeViewerBridge;
+import com.drowningfish233.silentgearcatalog.client.gui.TextWrap;
 import com.drowningfish233.silentgearcatalog.client.gui.catalog.*;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -10,6 +13,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.world.item.ItemStack;
+import org.lwjgl.glfw.GLFW;
 
 import java.util.*;
 import java.util.stream.Collectors;
@@ -42,6 +46,7 @@ public class CatalogScreen extends Screen {
     private final Screen parent;
     private CatalogSnapshot snapshot = CatalogSnapshot.loading();
     private List<CatalogEntry> visibleEntries = List.of();
+    private boolean catalogReady;
 
     private Page page = STATE.page;
     private EditBox searchBox;
@@ -85,6 +90,10 @@ public class CatalogScreen extends Screen {
     private int detailScroll = 0;
     private int detailContentHeight = 0;
     private boolean detailLocked = false;
+
+    private int viewerHintX, viewerHintY, viewerHintW, viewerHintH;
+    private int hoveredRow = -1;
+    private boolean hoveredRowIcon = false;
 
     private String hoveredTraitId = null;
     private String hoveredTraitName = null;
@@ -247,6 +256,9 @@ public class CatalogScreen extends Screen {
     }
 
     private void toggleSortModePopup() {
+        if (!this.isAttributeSort()) {
+            return;
+        }
         this.showSortModePopup = !this.showSortModePopup;
         this.sortModePopupScroll = 0;
         if (this.showSortModePopup) {
@@ -332,12 +344,23 @@ public class CatalogScreen extends Screen {
 
     private void reloadCatalog() {
         this.snapshot = CatalogDataBuilder.build();
+        this.catalogReady = this.snapshot.fullyLoaded();
         this.mainScroll = 0;
         this.updateSortOptions();
         this.updateFilterOptions();
         this.updatePartFilterOptions();
         this.rebuildVisibleEntries();
         this.updateButtonStates();
+    }
+
+    private void pollCatalog() {
+        if (this.catalogReady) {
+            return;
+        }
+        CatalogSnapshot built = CatalogDataBuilder.build();
+        if (built.fullyLoaded()) {
+            this.reloadCatalog();
+        }
     }
 
     private void updateSortOptions() {
@@ -419,7 +442,7 @@ public class CatalogScreen extends Screen {
 
         List<CatalogEntry> filtered = new ArrayList<>(source);
 
-        if (this.page == Page.MATERIALS && !this.activeFilters.isEmpty()) {
+        if (!this.activeFilters.isEmpty()) {
             Map<String, AttributeFilter> filtersById = new HashMap<>();
             for (AttributeFilter filter : this.availableFilters) {
                 filtersById.put(filter.id(), filter);
@@ -435,16 +458,8 @@ public class CatalogScreen extends Screen {
             });
         }
 
-        if (this.page == Page.MATERIALS && !this.activePartFilters.isEmpty()) {
-            filtered.removeIf(entry -> {
-                if (!(entry instanceof CatalogApi.MaterialView materialView)) return true;
-                for (String partId : this.activePartFilters) {
-                    if (materialView.getSupportedPartTypes().contains(partId)) {
-                        return false;
-                    }
-                }
-                return true;
-            });
+        if (!this.activePartFilters.isEmpty()) {
+            filtered.removeIf(entry -> !supportsAnyActivePart(entry));
         }
 
         String query = this.searchQuery.trim();
@@ -456,7 +471,6 @@ public class CatalogScreen extends Screen {
 
         AttributeSort sort = this.availableSorts.get(this.currentSortKey);
         if (sort != null && sort.attributeKey() != null) {
-            // Precompute once per entry instead of re-walking every part for each comparison.
             Map<CatalogEntry, Double> sortValues = new IdentityHashMap<>();
             for (CatalogEntry entry : filtered) {
                 sortValues.put(entry, sort.sortValue(entry, this.activePartFilters, this.sortMode));
@@ -466,7 +480,9 @@ public class CatalogScreen extends Screen {
                     .thenComparing(entry -> entry.getName().toLowerCase(java.util.Locale.ROOT));
             filtered.sort(this.sortDescending ? comparator.reversed() : comparator);
         } else {
-            filtered.sort(Comparator.comparing(CatalogEntry::getName, String.CASE_INSENSITIVE_ORDER));
+            Comparator<CatalogEntry> comparator =
+                    Comparator.comparing(CatalogEntry::getName, String.CASE_INSENSITIVE_ORDER);
+            filtered.sort(this.sortDescending ? comparator.reversed() : comparator);
         }
 
         this.visibleEntries = List.copyOf(filtered);
@@ -478,10 +494,42 @@ public class CatalogScreen extends Screen {
         this.updateButtonStates();
     }
 
+    private boolean supportsAnyActivePart(CatalogEntry entry) {
+        if (entry instanceof CatalogApi.MaterialView materialView) {
+            return intersectsActiveParts(materialView.getSupportedPartTypes());
+        }
+        if (entry instanceof CatalogApi.TraitView traitView) {
+            for (CatalogEntry source : traitView.getSourceMaterials()) {
+                if (source instanceof CatalogApi.MaterialView materialView
+                        && intersectsActiveParts(materialView.getSupportedPartTypes())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean intersectsActiveParts(Set<String> partTypes) {
+        for (String partType : this.activePartFilters) {
+            if (partTypes.contains(partType)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean hasNarrowingFilter() {
+        return !this.activeFilters.isEmpty()
+                || (!this.activePartFilters.isEmpty() && this.activePartFilters.size() < this.partTypeFilters.size());
+    }
+
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        this.pollCatalog();
         this.hoveredTraitId = null;
         this.hoveredTraitName = null;
+        this.hoveredRow = -1;
+        this.hoveredRowIcon = false;
 
         renderPanel(graphics);
         renderNav(graphics);
@@ -489,7 +537,7 @@ public class CatalogScreen extends Screen {
         Component titleKey = this.page == Page.MATERIALS ?
                 Component.translatable("button.silentgearcatalog.materials") :
                 Component.translatable("button.silentgearcatalog.traits");
-        graphics.drawString(this.font, Component.literal("§b寂静装备 §f- ").append(titleKey),
+        graphics.drawString(this.font, catalogTitle(titleKey),
                 this.panelX + NAV_WIDTH + 10, this.panelY + 10, 0xFFFFFF, false);
 
         for (var widget : this.children()) {
@@ -506,6 +554,13 @@ public class CatalogScreen extends Screen {
         if (this.showSortPopup) renderSortPopup(graphics, mouseX, mouseY);
         if (this.showSortModePopup) renderSortModePopup(graphics, mouseX, mouseY);
         if (this.detailEntry != null) renderDetailPanel(graphics, mouseX, mouseY);
+    }
+
+    private Component catalogTitle(Component pageName) {
+        return Component.translatable("catalog.silentgearcatalog.title_prefix")
+                .withStyle(ChatFormatting.AQUA)
+                .append(Component.literal(" - ").withStyle(ChatFormatting.WHITE))
+                .append(pageName.copy().withStyle(ChatFormatting.WHITE));
     }
 
     private void renderPanel(GuiGraphics graphics) {
@@ -547,9 +602,9 @@ public class CatalogScreen extends Screen {
         }
 
         if (this.visibleEntries.isEmpty()) {
-            Component msg = this.activeFilters.isEmpty() ?
-                    Component.translatable("catalog.silentgearcatalog.no_entries") :
-                    Component.translatable("catalog.silentgearcatalog.no_materials_with_filter");
+            Component msg = this.hasNarrowingFilter() ?
+                    Component.translatable("catalog.silentgearcatalog.no_entries_with_filter") :
+                    Component.translatable("catalog.silentgearcatalog.no_entries");
             graphics.drawString(this.font, msg, this.contentX + 10, this.listY + 20, 0x888888, false);
             return;
         }
@@ -667,6 +722,9 @@ public class CatalogScreen extends Screen {
 
         boolean mouseInPopup = mouseInDetail || mouseInFilterPopup || mouseInPartFilterPopup || mouseInSortPopup || mouseInSortModePopup;
 
+        this.hoveredRow = -1;
+        this.hoveredRowIcon = false;
+
         for (int index = this.mainScroll; index < end; index++) {
             int rowY = this.listY + (index - this.mainScroll) * ROW_HEIGHT;
             CatalogEntry entry = this.visibleEntries.get(index);
@@ -674,9 +732,18 @@ public class CatalogScreen extends Screen {
             boolean hovered = !mouseInPopup && mouseX >= this.contentX && mouseX < this.contentX + this.contentWidth &&
                     mouseY >= rowY && mouseY < rowY + ROW_HEIGHT;
 
+            if (hovered) {
+                this.hoveredRow = index;
+                this.hoveredRowIcon = mouseX >= this.contentX + 2 && mouseX < this.contentX + 24;
+            }
+
             graphics.fill(this.contentX, rowY, this.contentX + this.contentWidth, rowY + ROW_HEIGHT,
                     hovered ? 0x44FFFFFF : (index % 2 == 0 ? 0x22FFFFFF : 0x11FFFFFF));
             graphics.fill(this.contentX, rowY + ROW_HEIGHT - 1, this.contentX + this.contentWidth, rowY + ROW_HEIGHT, 0x22FFFFFF);
+
+            if (hovered && this.hoveredRowIcon && this.page == Page.MATERIALS && RecipeViewerBridge.isAvailable()) {
+                outline(graphics, this.contentX + 2, rowY + 4, 20, 20, 0xAAFFC83C);
+            }
 
             ItemStack stack = entry.getDisplayStack();
             if (!stack.isEmpty()) {
@@ -735,29 +802,26 @@ public class CatalogScreen extends Screen {
 
     private String getSortValue(CatalogEntry entry) {
         AttributeSort sort = this.availableSorts.get(this.currentSortKey);
-        if (sort == null || sort.attributeKey() == null) return "";
-
-        PartData.AttributeValue best = null;
-
-        if (!this.activePartFilters.isEmpty()) {
-            for (PartData partData : entry.getPartData()) {
-                if (this.activePartFilters.contains(partData.partType())) {
-                    PartData.AttributeValue v = partData.attributeValues().get(sort.attributeKey());
-                    if (v != null && (best == null || v.effective() > best.effective())) {
-                        best = v;
-                    }
-                }
-            }
-        } else {
-            for (PartData partData : entry.getPartData()) {
-                PartData.AttributeValue v = partData.attributeValues().get(sort.attributeKey());
-                if (v != null && (best == null || v.effective() > best.effective())) {
-                    best = v;
-                }
-            }
+        if (sort == null || sort.attributeKey() == null) {
+            return "";
         }
 
-        return best == null ? "" : best.displayText();
+        PartData.AttributeValue best = null;
+        for (PartData partData : entry.getPartData()) {
+            if (!this.activePartFilters.isEmpty() && !this.activePartFilters.contains(partData.partType())) {
+                continue;
+            }
+            PartData.AttributeValue value = partData.attributeValues().get(sort.attributeKey());
+            if (value != null && (best == null || this.sortMode.value(value) > this.sortMode.value(best))) {
+                best = value;
+            }
+        }
+        return best == null ? "" : this.sortMode.format(best);
+    }
+
+    private boolean isAttributeSort() {
+        AttributeSort sort = this.availableSorts.get(this.currentSortKey);
+        return sort != null && sort.attributeKey() != null;
     }
 
     private void renderStats(GuiGraphics graphics) {
@@ -775,11 +839,14 @@ public class CatalogScreen extends Screen {
             AttributeSort sort = this.availableSorts.get(this.currentSortKey);
             String sortName = sort != null ? sort.getDisplayComponent().getString() :
                     Component.translatable("sort.silentgearcatalog.name").getString();
+            if (sort != null && sort.attributeKey() != null) {
+                sortName = sortName + " " + this.sortMode.displayName();
+            }
             Component orderKey = this.sortDescending ?
                     Component.translatable("button.silentgearcatalog.sort_desc") :
                     Component.translatable("button.silentgearcatalog.sort_asc");
             text.append(Component.translatable("catalog.silentgearcatalog.sort_label",
-                    sortName + " " + this.sortMode.displayName(), orderKey.getString()));
+                    sortName, orderKey.getString()));
 
             graphics.drawString(this.font, text, this.contentX, this.panelY + this.panelHeight - 12, 0x888888, false);
         } else {
@@ -812,7 +879,9 @@ public class CatalogScreen extends Screen {
         graphics.fill(popupX - 1, popupY - 1, popupX + popupWidth + 1, popupY + popupHeight + 1, 0xFF444444);
         graphics.fill(popupX, popupY, popupX + popupWidth, popupY + popupHeight, 0xFF222222);
 
-        graphics.drawString(this.font, Component.translatable("filter.silentgearcatalog.filter_attributes"),
+        graphics.drawString(this.font, Component.translatable(this.page == Page.MATERIALS
+                        ? "filter.silentgearcatalog.filter_attributes"
+                        : "filter.silentgearcatalog.filter_traits"),
                 popupX + 6, popupY + 3, 0x888888, false);
         graphics.fill(popupX + 2, popupY + 16, popupX + popupWidth - 2, popupY + 17, 0xFF444444);
 
@@ -1134,6 +1203,27 @@ public class CatalogScreen extends Screen {
             y += 12;
         }
 
+        this.viewerHintW = 0;
+        if (this.page == Page.MATERIALS && RecipeViewerBridge.isAvailable()) {
+            Component hint = Component.translatable("catalog.silentgearcatalog.detail.viewer_hint");
+            int hintX = this.detailX + 6;
+            int hintW = font.width(hint) + 4;
+            int hintH = 11;
+            boolean hintHovered = mouseX >= hintX && mouseX < hintX + hintW &&
+                    mouseY >= y && mouseY < y + hintH;
+            if (hintHovered && y >= clipY && y + hintH <= clipY + clipH) {
+                graphics.fill(hintX - 2, y - 1, hintX + hintW + 2, y + hintH + 1, 0x44FFAA00);
+            }
+            if (y >= clipY && y + hintH <= clipY + clipH) {
+                this.viewerHintX = hintX;
+                this.viewerHintY = y;
+                this.viewerHintW = hintW;
+                this.viewerHintH = hintH;
+            }
+            graphics.drawString(font, hint, hintX, y, hintHovered ? 0xFFFFAA : 0x888888, false);
+            y += 12;
+        }
+
         graphics.fill(this.detailX + 4, y, this.detailX + this.detailWidth - 4, y + 1, 0x44FFFFFF);
         y += 6;
 
@@ -1144,9 +1234,10 @@ public class CatalogScreen extends Screen {
                         this.detailX + 6, y, 0xFFAA00, false);
                 y += font.lineHeight + 2;
                 for (String desc : descs) {
-                    String wrapped = font.plainSubstrByWidth("  §f" + desc, this.detailWidth - 16);
-                    graphics.drawString(font, wrapped, this.detailX + 6, y, 0xCCCCCC, false);
-                    y += 11;
+                    for (String line : TextWrap.wrap(font, desc, this.detailWidth - 22, Integer.MAX_VALUE)) {
+                        graphics.drawString(font, line, this.detailX + 10, y, 0xCCCCCC, false);
+                        y += 11;
+                    }
                 }
             }
 
@@ -1242,9 +1333,10 @@ public class CatalogScreen extends Screen {
 
                         if (!trait.descriptions().isEmpty()) {
                             String desc = trait.descriptions().get(0);
-                            String wrappedDesc = font.plainSubstrByWidth("    §7" + desc, this.detailWidth - 16);
-                            graphics.drawString(font, wrappedDesc, this.detailX + 6, y, 0x888888, false);
-                            y += 10;
+                            for (String line : TextWrap.wrap(font, desc, this.detailWidth - 28, Integer.MAX_VALUE)) {
+                                graphics.drawString(font, line, this.detailX + 14, y, 0x888888, false);
+                                y += 10;
+                            }
                         }
                     }
                 }
@@ -1293,15 +1385,18 @@ public class CatalogScreen extends Screen {
         h += 14;
         h += 12;
         if (this.detailEntry.getMaterialLevel() > 0) h += 12;
+        if (this.page == Page.MATERIALS && RecipeViewerBridge.isAvailable()) h += 12;
         h += 6;
 
         if (this.page == Page.TRAITS) {
             List<String> descs = this.detailEntry.getTraitDescriptions();
             if (!descs.isEmpty()) {
                 h += font.lineHeight + 2;
-                h += descs.size() * 11;
+                for (String desc : descs) {
+                    h += TextWrap.wrap(font, desc, this.detailWidth - 22, Integer.MAX_VALUE).size() * 11;
+                }
             }
-            h += 4 + 2;
+            h += 4 + 6;
             h += 14;
             return h + 4;
         }
@@ -1328,7 +1423,8 @@ public class CatalogScreen extends Screen {
                     for (PartData.TraitData trait : partData.traits()) {
                         h += 11;
                         if (!trait.descriptions().isEmpty()) {
-                            h += 10;
+                            h += TextWrap.wrap(font, trait.descriptions().get(0),
+                                    this.detailWidth - 28, Integer.MAX_VALUE).size() * 10;
                         }
                     }
                 }
@@ -1357,6 +1453,19 @@ public class CatalogScreen extends Screen {
         int idx = this.mainScroll + (int) ((mouseY - this.listY) / ROW_HEIGHT);
         if (idx >= 0 && idx < this.visibleEntries.size()) return this.visibleEntries.get(idx);
         return null;
+    }
+
+    private boolean isOverRowIcon(double mouseX, double mouseY) {
+        if (mouseX < this.contentX + 2 || mouseX >= this.contentX + 24
+                || mouseY < this.listY || mouseY >= this.listBottom) {
+            return false;
+        }
+        int row = this.mainScroll + (int) ((mouseY - this.listY) / ROW_HEIGHT);
+        if (row < 0 || row >= this.visibleEntries.size()) {
+            return false;
+        }
+        int rowY = this.listY + (row - this.mainScroll) * ROW_HEIGHT;
+        return mouseY >= rowY + 4 && mouseY < rowY + 26;
     }
 
     @Override
@@ -1609,6 +1718,18 @@ public class CatalogScreen extends Screen {
             }
         }
 
+        if (this.detailEntry != null && this.viewerHintW > 0 && (button == 0 || button == 1)
+                && mouseX >= this.viewerHintX && mouseX < this.viewerHintX + this.viewerHintW
+                && mouseY >= this.viewerHintY && mouseY < this.viewerHintY + this.viewerHintH) {
+            ItemStack stack = this.detailEntry.getDisplayStack();
+            boolean handled = button == 0
+                    ? RecipeViewerBridge.showRecipes(stack)
+                    : RecipeViewerBridge.showUses(stack);
+            if (handled) {
+                return true;
+            }
+        }
+
         if (this.detailEntry != null &&
                 mouseX >= this.detailX && mouseX < this.detailX + this.detailWidth &&
                 mouseY >= this.detailY && mouseY < this.detailY + this.detailHeight) {
@@ -1617,6 +1738,17 @@ public class CatalogScreen extends Screen {
         }
 
         CatalogEntry clicked = getEntryAt(mouseX, mouseY);
+        if (clicked != null && this.page == Page.MATERIALS && RecipeViewerBridge.isAvailable()
+                && (button == 0 || button == 1)
+                && (button == 1 || isOverRowIcon(mouseX, mouseY))) {
+            ItemStack stack = clicked.getDisplayStack();
+            boolean handled = button == 0
+                    ? RecipeViewerBridge.showRecipes(stack)
+                    : RecipeViewerBridge.showUses(stack);
+            if (handled) {
+                return true;
+            }
+        }
         if (clicked != null) {
             this.detailEntry = clicked;
             this.detailScroll = 0;
@@ -1770,8 +1902,22 @@ public class CatalogScreen extends Screen {
             this.onClose();
             return true;
         }
+        boolean searchFocused = this.searchBox != null && this.searchBox.isFocused();
+        boolean popupOpen = this.showFilterPopup || this.showPartFilterPopup || this.showSortPopup || this.showSortModePopup;
+        if (!searchFocused && !popupOpen && this.page == Page.MATERIALS
+                && this.hoveredRow >= 0 && this.hoveredRow < this.visibleEntries.size()
+                && RecipeViewerBridge.isAvailable()
+                && (keyCode == GLFW.GLFW_KEY_R || keyCode == GLFW.GLFW_KEY_U)) {
+            ItemStack stack = this.visibleEntries.get(this.hoveredRow).getDisplayStack();
+            boolean handled = keyCode == GLFW.GLFW_KEY_R
+                    ? RecipeViewerBridge.showRecipes(stack)
+                    : RecipeViewerBridge.showUses(stack);
+            if (handled) {
+                return true;
+            }
+        }
         if (keyCode == 257 || keyCode == 335) {
-            if (this.searchBox != null && this.searchBox.isFocused()) {
+            if (searchFocused) {
                 this.searchBox.setFocused(false);
                 return true;
             }
@@ -1803,6 +1949,13 @@ public class CatalogScreen extends Screen {
 
     private static int clamp(int value, int min, int max) {
         return Math.max(min, Math.min(max, value));
+    }
+
+    private static void outline(GuiGraphics graphics, int x, int y, int width, int height, int color) {
+        graphics.fill(x, y, x + width, y + 1, color);
+        graphics.fill(x, y + height - 1, x + width, y + height, color);
+        graphics.fill(x, y, x + 1, y + height, color);
+        graphics.fill(x + width - 1, y, x + width, y + height, color);
     }
 
     private enum Page {
@@ -1837,6 +1990,14 @@ public class CatalogScreen extends Screen {
                 text.append(Component.literal("*"));
             }
             this.sortButton.setMessage(text);
+        }
+
+        if (this.sortModeButton != null) {
+            boolean attributeSort = this.isAttributeSort();
+            this.sortModeButton.active = attributeSort;
+            if (!attributeSort) {
+                this.showSortModePopup = false;
+            }
         }
     }
 }

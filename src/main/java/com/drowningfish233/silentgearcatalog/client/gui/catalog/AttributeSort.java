@@ -5,6 +5,7 @@ import net.minecraft.network.chat.Component;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -31,6 +32,35 @@ public record AttributeSort(
 
         public String displayName() {
             return displayComponent().getString();
+        }
+
+        public double value(PartData.AttributeValue value) {
+            return switch (this) {
+                case FLAT -> value.flat();
+                case MULTIPLIER -> value.multiplier();
+                case EFFECTIVE -> value.effective();
+            };
+        }
+
+        public String format(PartData.AttributeValue value) {
+            String text = formatNumber(value(value));
+            return this == MULTIPLIER ? "×" + text : text;
+        }
+
+        private static String formatNumber(double value) {
+            if (!Double.isFinite(value)) {
+                return "-";
+            }
+            String text = String.format(Locale.ROOT, "%.2f", value);
+            int end = text.length();
+            while (end > 0 && text.charAt(end - 1) == '0') {
+                end--;
+            }
+            if (end > 0 && text.charAt(end - 1) == '.') {
+                end--;
+            }
+            text = text.substring(0, end);
+            return "-0".equals(text) ? "0" : text;
         }
     }
 
@@ -120,7 +150,6 @@ public record AttributeSort(
         return descending ? comparator.reversed() : comparator;
     }
 
-    /** Public so the screen can precompute every entry's value once instead of per comparison. */
     public double sortValue(CatalogEntry entry, Set<String> activePartFilters, SortMode mode) {
         double best = Double.NEGATIVE_INFINITY;
 
@@ -129,7 +158,7 @@ public record AttributeSort(
                 if (activePartFilters.contains(partData.partType())) {
                     PartData.AttributeValue v = partData.attributeValues().get(attributeKey);
                     if (v != null) {
-                        double sv = pick(v, mode);
+                        double sv = mode.value(v);
                         if (sv > best) best = sv;
                     }
                 }
@@ -138,19 +167,11 @@ public record AttributeSort(
             for (PartData partData : entry.getPartData()) {
                 PartData.AttributeValue v = partData.attributeValues().get(attributeKey);
                 if (v != null) {
-                    double sv = pick(v, mode);
+                    double sv = mode.value(v);
                     if (sv > best) best = sv;
                 }
             }
         }
         return best;
-    }
-
-    private double pick(PartData.AttributeValue v, SortMode mode) {
-        return switch (mode) {
-            case FLAT -> v.flat();
-            case MULTIPLIER -> v.multiplier();
-            case EFFECTIVE -> v.effective();
-        };
     }
 }

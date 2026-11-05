@@ -36,7 +36,7 @@ public record PartData(
         }
 
         public double effective() {
-            return flat() * multiplier();
+            return flat() == 0 ? multiplier() : flat() * multiplier();
         }
     }
 }

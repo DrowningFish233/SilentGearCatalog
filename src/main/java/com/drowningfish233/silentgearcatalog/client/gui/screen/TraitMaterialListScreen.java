@@ -1,5 +1,7 @@
 package com.drowningfish233.silentgearcatalog.client.gui.screen;
 
+import com.drowningfish233.silentgearcatalog.client.gui.RecipeViewerBridge;
+import com.drowningfish233.silentgearcatalog.client.gui.TextWrap;
 import com.drowningfish233.silentgearcatalog.client.gui.catalog.CatalogDataBuilder;
 import com.drowningfish233.silentgearcatalog.client.gui.catalog.CatalogEntry;
 import com.drowningfish233.silentgearcatalog.client.gui.catalog.CatalogSnapshot;
@@ -8,6 +10,7 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
+import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -24,6 +27,8 @@ public class TraitMaterialListScreen extends Screen {
     private List<CatalogEntry> materials = new ArrayList<>();
     private int scrollOffset = 0;
     private int maxScroll = 0;
+    private int hoveredRow = -1;
+    private boolean catalogReady;
 
     private int panelX, panelY, panelWidth, panelHeight;
     private int listY, listBottom;
@@ -56,15 +61,22 @@ public class TraitMaterialListScreen extends Screen {
         this.panelX = (this.width - this.panelWidth) / 2;
         this.panelY = (this.height - this.panelHeight) / 2;
         this.listY = this.panelY + 30;
-        this.listBottom = this.panelY + this.panelHeight - 10;
+        this.listBottom = this.panelY + this.panelHeight - 16;
 
-        CatalogSnapshot snapshot = CatalogDataBuilder.build();
-        if (snapshot.fullyLoaded()) {
-            this.materials = snapshot.materials().stream()
-                    .filter(e -> e.getTraitIds().contains(this.traitId))
-                    .collect(Collectors.toList());
-        }
+        this.loadMaterials();
         this.maxScroll = Math.max(0, this.materials.size() - this.visibleRows());
+    }
+
+    private void loadMaterials() {
+        CatalogSnapshot snapshot = CatalogDataBuilder.build();
+        this.catalogReady = snapshot.fullyLoaded();
+        if (!this.catalogReady) {
+            this.materials = new ArrayList<>();
+            return;
+        }
+        this.materials = snapshot.materials().stream()
+                .filter(e -> e.getTraitIds().contains(this.traitId))
+                .collect(Collectors.toList());
     }
 
     @Override
@@ -72,6 +84,10 @@ public class TraitMaterialListScreen extends Screen {
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        if (!this.catalogReady) {
+            this.loadMaterials();
+        }
+
         graphics.fill(this.panelX, this.panelY, this.panelX + this.panelWidth, this.panelY + this.panelHeight, 0xFF222222);
         graphics.fill(this.panelX + 1, this.panelY + 1, this.panelX + this.panelWidth - 1, this.panelY + this.panelHeight - 1, 0xFF333333);
         graphics.fill(this.panelX, this.panelY, this.panelX + this.panelWidth, this.panelY + 1, 0xFF444444);
@@ -83,10 +99,16 @@ public class TraitMaterialListScreen extends Screen {
         int descY = this.panelY + 8;
         if (!this.traitDescriptions.isEmpty()) {
             descY += 14;
+            int remaining = 4;
+            outer:
             for (String desc : this.traitDescriptions) {
-                String wrapped = this.font.plainSubstrByWidth("§7" + desc, this.panelWidth - 16);
-                graphics.drawString(this.font, wrapped, this.panelX + 8, descY, 0x888888, false);
-                descY += 10;
+                for (String line : TextWrap.wrap(this.font, desc, this.panelWidth - 20, remaining)) {
+                    graphics.drawString(this.font, line, this.panelX + 8, descY, 0x888888, false);
+                    descY += 10;
+                    if (--remaining <= 0) {
+                        break outer;
+                    }
+                }
             }
             descY += 4;
         }
@@ -97,15 +119,30 @@ public class TraitMaterialListScreen extends Screen {
 
         graphics.fill(this.panelX + 4, descY + 4, this.panelX + this.panelWidth - 4, descY + 5, 0xFF444444);
         this.listY = descY + 10;
-        this.listBottom = this.panelY + this.panelHeight - 10;
+        this.listBottom = this.panelY + this.panelHeight - 16;
 
+        this.maxScroll = Math.max(0, this.materials.size() - this.visibleRows());
+        this.scrollOffset = clamp(this.scrollOffset, 0, this.maxScroll);
+
+        this.hoveredRow = -1;
         renderList(graphics, mouseX, mouseY);
+        renderClickHint(graphics);
 
         for (var widget : this.children()) {
             if (widget instanceof net.minecraft.client.gui.components.Renderable renderable) {
                 renderable.render(graphics, mouseX, mouseY, partialTick);
             }
         }
+    }
+
+    private void renderClickHint(GuiGraphics graphics) {
+        if (this.materials.isEmpty() || !RecipeViewerBridge.isAvailable()) {
+            return;
+        }
+        Component hint = Component.translatable("trait.silentgearcatalog.hint.click_viewer");
+        graphics.drawCenteredString(this.font, hint,
+                this.panelX + this.panelWidth / 2,
+                this.panelY + this.panelHeight - 12, 0x707070);
     }
 
     private void renderList(GuiGraphics graphics, int mouseX, int mouseY) {
@@ -124,6 +161,9 @@ public class TraitMaterialListScreen extends Screen {
 
             boolean hovered = mouseX >= this.panelX + 4 && mouseX < this.panelX + this.panelWidth - 4 &&
                     mouseY >= rowY && mouseY < rowY + ROW_HEIGHT;
+            if (hovered) {
+                this.hoveredRow = i;
+            }
 
             graphics.fill(this.panelX + 4, rowY, this.panelX + this.panelWidth - 4, rowY + ROW_HEIGHT,
                     hovered ? 0x44FFFFFF : (i % 2 == 0 ? 0x22FFFFFF : 0x11FFFFFF));
@@ -178,7 +218,33 @@ public class TraitMaterialListScreen extends Screen {
             this.onClose();
             return true;
         }
+
+        int row = this.rowAt(mouseX, mouseY);
+        if (row >= 0 && (button == 0 || button == 1) && RecipeViewerBridge.isAvailable()) {
+            ItemStack stack = this.materials.get(row).getDisplayStack();
+            boolean handled = button == 0
+                    ? RecipeViewerBridge.showRecipes(stack)
+                    : RecipeViewerBridge.showUses(stack);
+            if (handled) {
+                return true;
+            }
+        }
+
         return super.mouseClicked(mouseX, mouseY, button);
+    }
+
+    private int rowAt(double mouseX, double mouseY) {
+        if (this.materials.isEmpty()
+                || mouseX < this.panelX + 4 || mouseX >= this.panelX + this.panelWidth - 4
+                || mouseY < this.listY || mouseY >= this.listBottom) {
+            return -1;
+        }
+        int row = (int) ((mouseY - this.listY) / ROW_HEIGHT);
+        if (row < 0 || row >= this.visibleRows()) {
+            return -1;
+        }
+        int index = this.scrollOffset + row;
+        return index >= 0 && index < this.materials.size() ? index : -1;
     }
 
     @Override
@@ -186,6 +252,16 @@ public class TraitMaterialListScreen extends Screen {
         if (keyCode == 256) {
             this.onClose();
             return true;
+        }
+        if (RecipeViewerBridge.isAvailable() && this.hoveredRow >= 0 && this.hoveredRow < this.materials.size()
+                && (keyCode == GLFW.GLFW_KEY_R || keyCode == GLFW.GLFW_KEY_U)) {
+            ItemStack stack = this.materials.get(this.hoveredRow).getDisplayStack();
+            boolean handled = keyCode == GLFW.GLFW_KEY_R
+                    ? RecipeViewerBridge.showRecipes(stack)
+                    : RecipeViewerBridge.showUses(stack);
+            if (handled) {
+                return true;
+            }
         }
         return super.keyPressed(keyCode, scanCode, modifiers);
     }

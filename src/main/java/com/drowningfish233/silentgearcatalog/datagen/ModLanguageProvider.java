@@ -54,11 +54,17 @@ public class ModLanguageProvider extends LanguageProvider {
         add("catalog.silentgearcatalog.id", "ID");
         add("catalog.silentgearcatalog.level", "Level");
         add("catalog.silentgearcatalog.trait_count_short", "Traits:");
+        add("catalog.silentgearcatalog.title_prefix", "Silent Gear");
+        add("catalog.silentgearcatalog.no_entries_with_filter", "No entries match the filters");
+        add("catalog.silentgearcatalog.detail.viewer_hint", "LMB on icon: recipes    RMB: uses");
 
         add("filter.silentgearcatalog.filter_attributes", "Filter Attributes");
+        add("filter.silentgearcatalog.filter_traits", "Filter Traits");
         add("filter.silentgearcatalog.select_all", "Select All");
         add("filter.silentgearcatalog.clear", "Clear");
         add("filter.silentgearcatalog.has_traits", "Has Traits");
+        add("filter.silentgearcatalog.trait_has_materials", "Has Materials");
+        add("filter.silentgearcatalog.trait_stackable", "Multi-level (max Lv. ≥ 2)");
 
         add("part.silentgearcatalog.filter_parts", "Filter Parts");
 
@@ -76,6 +82,7 @@ public class ModLanguageProvider extends LanguageProvider {
         add("trait.silentgearcatalog.materials_with", "Materials with \"%s\"");
         add("trait.silentgearcatalog.material_count", "%d materials");
         add("trait.silentgearcatalog.no_materials", "No materials have this trait");
+        add("trait.silentgearcatalog.hint.click_viewer", "Left click: recipes    Right click: uses");
 
     }
 
@@ -111,11 +118,17 @@ public class ModLanguageProvider extends LanguageProvider {
         add("catalog.silentgearcatalog.id", "ID");
         add("catalog.silentgearcatalog.level", "等级");
         add("catalog.silentgearcatalog.trait_count_short", "特性:");
+        add("catalog.silentgearcatalog.title_prefix", "寂静装备");
+        add("catalog.silentgearcatalog.no_entries_with_filter", "没有符合筛选条件的条目");
+        add("catalog.silentgearcatalog.detail.viewer_hint", "左键图标：配方    右键：用途");
 
         add("filter.silentgearcatalog.filter_attributes", "筛选属性");
+        add("filter.silentgearcatalog.filter_traits", "筛选特性");
         add("filter.silentgearcatalog.select_all", "全选");
         add("filter.silentgearcatalog.clear", "清除");
         add("filter.silentgearcatalog.has_traits", "有特性");
+        add("filter.silentgearcatalog.trait_has_materials", "有材料");
+        add("filter.silentgearcatalog.trait_stackable", "多等级（最高 ≥2 级）");
 
         add("part.silentgearcatalog.filter_parts", "部位筛选");
 
@@ -133,5 +146,6 @@ public class ModLanguageProvider extends LanguageProvider {
         add("trait.silentgearcatalog.materials_with", "拥有「%s」的材料");
         add("trait.silentgearcatalog.material_count", "%d 个材料");
         add("trait.silentgearcatalog.no_materials", "没有材料拥有此特性");
+        add("trait.silentgearcatalog.hint.click_viewer", "左键：查看配方    右键：查看用途");
     }
 }
