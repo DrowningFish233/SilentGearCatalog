@@ -38,6 +38,7 @@
   "gui.silentgearcatalog.search": "搜索",
   "gui.silentgearcatalog.search_hint": "搜索材料或特性...",
   "item.silentgearcatalog.catalog": "寂静装备目录",
+  "itemGroup.silentgearcatalog": "寂静装备目录",
   "part.silentgearcatalog.filter_parts": "部位筛选",
   "screen.silentgearcatalog.catalog": "寂静装备目录",
   "sort.silentgearcatalog.level": "等级",

@@ -38,6 +38,7 @@
   "gui.silentgearcatalog.search": "Search",
   "gui.silentgearcatalog.search_hint": "Search materials or traits...",
   "item.silentgearcatalog.catalog": "Silent Gear Catalog",
+  "itemGroup.silentgearcatalog": "Silent Gear Catalog",
   "part.silentgearcatalog.filter_parts": "Filter Parts",
   "screen.silentgearcatalog.catalog": "Silent Gear Catalog",
   "sort.silentgearcatalog.level": "Level",

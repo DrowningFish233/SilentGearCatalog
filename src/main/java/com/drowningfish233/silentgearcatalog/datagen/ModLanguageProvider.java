@@ -25,6 +25,7 @@ public class ModLanguageProvider extends LanguageProvider {
 
     private void addEnglish() {
         add("item.silentgearcatalog.catalog", "Silent Gear Catalog");
+        add("itemGroup.silentgearcatalog", "Silent Gear Catalog");
         add("screen.silentgearcatalog.catalog", "Silent Gear Catalog");
         add("gui.silentgearcatalog.search", "Search");
         add("gui.silentgearcatalog.search_hint", "Search materials or traits...");
@@ -88,6 +89,7 @@ public class ModLanguageProvider extends LanguageProvider {
 
     private void addChinese() {
         add("item.silentgearcatalog.catalog", "寂静装备目录");
+        add("itemGroup.silentgearcatalog", "寂静装备目录");
         add("screen.silentgearcatalog.catalog", "寂静装备目录");
         add("gui.silentgearcatalog.search", "搜索");
         add("gui.silentgearcatalog.search_hint", "搜索材料或特性...");
