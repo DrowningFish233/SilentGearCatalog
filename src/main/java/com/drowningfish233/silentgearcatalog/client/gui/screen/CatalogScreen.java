@@ -1,10 +1,10 @@
 package com.drowningfish233.silentgearcatalog.client.gui.screen;
 
 import com.drowningfish233.silentgearcatalog.Utils.SearchUtils;
+import com.drowningfish233.silentgearcatalog.client.gui.GuiScaleScreen;
 import com.drowningfish233.silentgearcatalog.client.gui.RecipeViewerBridge;
 import com.drowningfish233.silentgearcatalog.client.gui.TextWrap;
 import com.drowningfish233.silentgearcatalog.client.gui.catalog.*;
-import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -18,7 +18,7 @@ import org.lwjgl.glfw.GLFW;
 import java.util.*;
 import java.util.stream.Collectors;
 
-public class CatalogScreen extends Screen {
+public class CatalogScreen extends GuiScaleScreen {
     private static final int PANEL_MAX_WIDTH = 920;
     private static final int PANEL_MAX_HEIGHT = 640;
     private static final int NAV_WIDTH = 80;
@@ -534,12 +534,6 @@ public class CatalogScreen extends Screen {
         renderPanel(graphics);
         renderNav(graphics);
 
-        Component titleKey = this.page == Page.MATERIALS ?
-                Component.translatable("button.silentgearcatalog.materials") :
-                Component.translatable("button.silentgearcatalog.traits");
-        graphics.drawString(this.font, catalogTitle(titleKey),
-                this.panelX + NAV_WIDTH + 10, this.panelY + 10, 0xFFFFFF, false);
-
         for (var widget : this.children()) {
             if (widget instanceof net.minecraft.client.gui.components.Renderable renderable) {
                 renderable.render(graphics, mouseX, mouseY, partialTick);
@@ -554,13 +548,6 @@ public class CatalogScreen extends Screen {
         if (this.showSortPopup) renderSortPopup(graphics, mouseX, mouseY);
         if (this.showSortModePopup) renderSortModePopup(graphics, mouseX, mouseY);
         if (this.detailEntry != null) renderDetailPanel(graphics, mouseX, mouseY);
-    }
-
-    private Component catalogTitle(Component pageName) {
-        return Component.translatable("catalog.silentgearcatalog.title_prefix")
-                .withStyle(ChatFormatting.AQUA)
-                .append(Component.literal(" - ").withStyle(ChatFormatting.WHITE))
-                .append(pageName.copy().withStyle(ChatFormatting.WHITE));
     }
 
     private void renderPanel(GuiGraphics graphics) {

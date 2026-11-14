@@ -1,5 +1,6 @@
 package com.drowningfish233.silentgearcatalog.client.gui.screen;
 
+import com.drowningfish233.silentgearcatalog.client.gui.GuiScaleScreen;
 import com.drowningfish233.silentgearcatalog.client.gui.RecipeViewerBridge;
 import com.drowningfish233.silentgearcatalog.client.gui.TextWrap;
 import com.drowningfish233.silentgearcatalog.client.gui.catalog.CatalogDataBuilder;
@@ -16,7 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 
-public class TraitMaterialListScreen extends Screen {
+public class TraitMaterialListScreen extends GuiScaleScreen {
     private static final int WINDOW_WIDTH = 360;
     private static final int WINDOW_HEIGHT = 400;
     private static final int ROW_HEIGHT = 28;
