@@ -6,6 +6,7 @@ import com.drowningfish233.silentgearcatalog.client.gui.TextWrap;
 import com.drowningfish233.silentgearcatalog.client.gui.catalog.CatalogDataBuilder;
 import com.drowningfish233.silentgearcatalog.client.gui.catalog.CatalogEntry;
 import com.drowningfish233.silentgearcatalog.client.gui.catalog.CatalogSnapshot;
+import com.drowningfish233.silentgearcatalog.client.gui.catalog.PartData;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
@@ -15,6 +16,7 @@ import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 public class TraitMaterialListScreen extends GuiScaleScreen {
@@ -25,10 +27,12 @@ public class TraitMaterialListScreen extends GuiScaleScreen {
     private final Screen parent;
     private final String traitName;
     private final String traitId;
+    private final Set<String> partFilter;
     private List<CatalogEntry> materials = new ArrayList<>();
     private int scrollOffset = 0;
     private int maxScroll = 0;
     private int hoveredRow = -1;
+    private boolean hoveredRowIcon;
     private boolean catalogReady;
 
     private int panelX, panelY, panelWidth, panelHeight;
@@ -36,10 +40,15 @@ public class TraitMaterialListScreen extends GuiScaleScreen {
     private List<String> traitDescriptions = new ArrayList<>();
 
     public TraitMaterialListScreen(Screen parent, String traitName, String traitId) {
+        this(parent, traitName, traitId, Set.of());
+    }
+
+    public TraitMaterialListScreen(Screen parent, String traitName, String traitId, Set<String> partFilter) {
         super(Component.translatable("trait.silentgearcatalog.materials_with", traitName));
         this.parent = parent;
         this.traitName = traitName;
         this.traitId = traitId;
+        this.partFilter = Set.copyOf(partFilter);
         this.traitDescriptions = fetchTraitDescriptions(traitId);
     }
 
@@ -76,8 +85,28 @@ public class TraitMaterialListScreen extends GuiScaleScreen {
             return;
         }
         this.materials = snapshot.materials().stream()
-                .filter(e -> e.getTraitIds().contains(this.traitId))
+                .filter(this::hasTraitForActiveParts)
                 .collect(Collectors.toList());
+    }
+
+    /**
+     * 与 CatalogScreen 的部位筛选保持一致：勾选部位后只显示在该部位上真正授予了该词条的材料。
+     */
+    private boolean hasTraitForActiveParts(CatalogEntry entry) {
+        if (this.partFilter.isEmpty()) {
+            return entry.getTraitIds().contains(this.traitId);
+        }
+        for (PartData partData : entry.getPartData()) {
+            if (!this.partFilter.contains(partData.partType())) {
+                continue;
+            }
+            for (PartData.TraitData trait : partData.traits()) {
+                if (this.traitId.equals(trait.id())) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     @Override
@@ -126,12 +155,20 @@ public class TraitMaterialListScreen extends GuiScaleScreen {
         this.scrollOffset = clamp(this.scrollOffset, 0, this.maxScroll);
 
         this.hoveredRow = -1;
+        this.hoveredRowIcon = false;
         renderList(graphics, mouseX, mouseY);
         renderClickHint(graphics);
 
         for (var widget : this.children()) {
             if (widget instanceof net.minecraft.client.gui.components.Renderable renderable) {
                 renderable.render(graphics, mouseX, mouseY, partialTick);
+            }
+        }
+
+        if (this.hoveredRowIcon && this.hoveredRow >= 0 && this.hoveredRow < this.materials.size()) {
+            ItemStack stack = this.materials.get(this.hoveredRow).getDisplayStack();
+            if (!stack.isEmpty()) {
+                graphics.renderTooltip(this.font, stack, mouseX, mouseY);
             }
         }
     }
@@ -164,6 +201,8 @@ public class TraitMaterialListScreen extends GuiScaleScreen {
                     mouseY >= rowY && mouseY < rowY + ROW_HEIGHT;
             if (hovered) {
                 this.hoveredRow = i;
+                this.hoveredRowIcon = mouseX >= this.panelX + 8 && mouseX < this.panelX + 28
+                        && mouseY >= rowY + 5 && mouseY < rowY + 25;
             }
 
             graphics.fill(this.panelX + 4, rowY, this.panelX + this.panelWidth - 4, rowY + ROW_HEIGHT,
@@ -204,6 +243,9 @@ public class TraitMaterialListScreen extends GuiScaleScreen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        if (this.hoveredRowIcon) {
+            return false;
+        }
         if (this.maxScroll > 0) {
             int delta = (int) -scrollY;
             this.scrollOffset = clamp(this.scrollOffset + delta, 0, this.maxScroll);
