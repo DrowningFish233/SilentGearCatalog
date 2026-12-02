@@ -499,9 +499,25 @@ public class CatalogScreen extends GuiScaleScreen {
             return intersectsActiveParts(materialView.getSupportedPartTypes());
         }
         if (entry instanceof CatalogApi.TraitView traitView) {
+            String traitId = traitView.getId();
             for (CatalogEntry source : traitView.getSourceMaterials()) {
                 if (source instanceof CatalogApi.MaterialView materialView
-                        && intersectsActiveParts(materialView.getSupportedPartTypes())) {
+                        && hasTraitOnActivePart(materialView, traitId)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+
+    private boolean hasTraitOnActivePart(CatalogApi.MaterialView materialView, String traitId) {
+        for (PartData partData : materialView.getPartData()) {
+            if (!this.activePartFilters.contains(partData.partType())) {
+                continue;
+            }
+            for (PartData.TraitData trait : partData.traits()) {
+                if (traitId.equals(trait.id())) {
                     return true;
                 }
             }
@@ -518,9 +534,13 @@ public class CatalogScreen extends GuiScaleScreen {
         return false;
     }
 
+    private boolean isNarrowingPartFilter() {
+        return !this.activePartFilters.isEmpty()
+                && this.activePartFilters.size() < this.partTypeFilters.size();
+    }
+
     private boolean hasNarrowingFilter() {
-        return !this.activeFilters.isEmpty()
-                || (!this.activePartFilters.isEmpty() && this.activePartFilters.size() < this.partTypeFilters.size());
+        return !this.activeFilters.isEmpty() || isNarrowingPartFilter();
     }
 
     @Override
@@ -548,6 +568,19 @@ public class CatalogScreen extends GuiScaleScreen {
         if (this.showSortPopup) renderSortPopup(graphics, mouseX, mouseY);
         if (this.showSortModePopup) renderSortModePopup(graphics, mouseX, mouseY);
         if (this.detailEntry != null) renderDetailPanel(graphics, mouseX, mouseY);
+        this.renderMaterialTooltip(graphics, mouseX, mouseY);
+    }
+
+    private void renderMaterialTooltip(GuiGraphics graphics, int mouseX, int mouseY) {
+        if (!this.hoveredRowIcon || this.page != Page.MATERIALS || this.hoveredRow < 0
+                || this.hoveredRow >= this.visibleEntries.size()) {
+            return;
+        }
+        ItemStack stack = this.visibleEntries.get(this.hoveredRow).getDisplayStack();
+        if (stack.isEmpty()) {
+            return;
+        }
+        graphics.renderTooltip(this.font, stack, mouseX, mouseY);
     }
 
     private void renderPanel(GuiGraphics graphics) {
@@ -1684,8 +1717,11 @@ public class CatalogScreen extends GuiScaleScreen {
                     mouseY >= traitY && mouseY < traitY + traitH) {
                 String traitId = this.hoveredTraitId;
                 if (traitId != null) {
+                    Set<String> partFilter = this.isNarrowingPartFilter()
+                            ? Set.copyOf(this.activePartFilters)
+                            : Set.of();
                     Minecraft.getInstance().setScreen(new TraitMaterialListScreen(
-                            this, this.hoveredTraitName, traitId));
+                            this, this.hoveredTraitName, traitId, partFilter));
                     this.hoveredTraitName = null;
                     this.hoveredTraitId = null;
                     return true;
@@ -1788,6 +1824,10 @@ public class CatalogScreen extends GuiScaleScreen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        if (this.hoveredRowIcon && this.page == Page.MATERIALS) {
+            return false;
+        }
+
         if (this.detailEntry != null &&
                 mouseX >= this.detailX && mouseX < this.detailX + this.detailWidth &&
                 mouseY >= this.detailY && mouseY < this.detailY + this.detailHeight) {
@@ -1914,6 +1954,17 @@ public class CatalogScreen extends GuiScaleScreen {
 
     @Override
     public void onClose() {
+        this.saveState();
+        Minecraft.getInstance().setScreen(this.parent);
+    }
+
+    @Override
+    public void removed() {
+        this.saveState();
+        super.removed();
+    }
+
+    private void saveState() {
         STATE.page = this.page;
         STATE.searchQuery = this.searchQuery;
         STATE.sortKey = this.currentSortKey;
@@ -1926,7 +1977,6 @@ public class CatalogScreen extends GuiScaleScreen {
         STATE.partFilterPopupScroll = this.partFilterPopupScroll;
         STATE.sortPopupScroll = this.sortPopupScroll;
         STATE.sortModePopupScroll = this.sortModePopupScroll;
-        Minecraft.getInstance().setScreen(this.parent);
     }
 
     @Override
