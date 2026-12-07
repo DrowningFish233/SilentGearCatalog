@@ -454,9 +454,6 @@ public final class CatalogDataBuilder {
                                 partType,
                                 PropertyKey.of(numberProperty, GearTypes.ALL.get())
                         );
-                        if (mods.isEmpty() && SilentGearUtils.isEnchantmentDamage(numberProperty)) {
-                            mods = SilentGearUtils.getPartDefaultModifiers(partType, numberProperty);
-                        }
                         if (mods.isEmpty()) continue;
 
                         double avg = 0, add = 0, mulBase = 0, mulTotal = 0, max = 0;
